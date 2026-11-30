@@ -1,7 +1,7 @@
 """CSDS 340 Case Study 2 -- Human Activity Recognition.
 
 Canvas entry point: predict_test(train_data, train_labels, test_data).
-Local validation: python Classify_activity.py Train_1.zip --all-splits
+Local validation: python Classify_activity.py --all-splits
 Requires NumPy and scikit-learn (plus its threadpoolctl dependency).
 """
 
@@ -199,7 +199,6 @@ def predict_test(train_data, train_labels, test_data):
 if __name__ == '__main__':
     # Local validation only; importing predict_test does not execute this.
     import argparse
-    import zipfile
     from pathlib import Path
     import numpy as np
     from sklearn.linear_model import LogisticRegression
@@ -209,29 +208,20 @@ if __name__ == '__main__':
     from threadpoolctl import threadpool_limits
 
     parser = argparse.ArgumentParser(description='Chronological HAR validation')
-    parser.add_argument('data', nargs='?', default='.',
-                        help='Folder containing CSV files, or Train_1.zip')
+    parser.add_argument('data', nargs='?', default=str(Path(__file__).resolve().parent),
+                        help='Directory containing the seven Train 1 CSV files')
     parser.add_argument('--all-splits', action='store_true',
                         help='Run all three chronological holdouts')
     args = parser.parse_args()
     source = Path(args.data)
     sensor_names = ['Acc_x', 'Acc_y', 'Acc_z', 'Gyr_x', 'Gyr_y', 'Gyr_z']
 
-    if source.is_file() and zipfile.is_zipfile(source):
-        with zipfile.ZipFile(source) as archive:
-            names = {Path(name).name: name for name in archive.namelist()
-                     if not name.endswith('/')}
-            with archive.open(names['labels_train_1.csv']) as file:
-                labels = np.loadtxt(file, dtype=int).ravel()
-            arrays = []
-            for sensor in sensor_names:
-                with archive.open(names[sensor + '_train_1.csv']) as file:
-                    arrays.append(np.loadtxt(file, delimiter=','))
-            data = np.stack(arrays, axis=2)
-    else:
-        labels = np.loadtxt(source / 'labels_train_1.csv', dtype=int).ravel()
-        data = np.stack([np.loadtxt(source / (s + '_train_1.csv'), delimiter=',')
-                         for s in sensor_names], axis=2)
+    # Read the extracted CSVs directly, in the required sensor order.
+    labels = np.loadtxt(source / 'labels_train_1.csv', dtype=int).ravel()
+    data = np.stack([np.loadtxt(source / (s + '_train_1.csv'), delimiter=',')
+                     for s in sensor_names], axis=2)
+    if data.shape != (len(labels), 60, 6):
+        raise ValueError(f'Unexpected dataset shape: {data.shape}')
 
     # Professor's train_end_index = 3511 (inclusive). No random splits.
     splits = [(3512, len(labels))]

@@ -1,3 +1,8 @@
+"""Standalone activity classifier using rotation-invariant sensor features.
+
+Train_2-informed model selection; fitting and class-prior estimation use only
+the arrays supplied to predict_test. No external data or fitted models needed.
+"""
 import json
 
 import numpy as np
@@ -27,22 +32,27 @@ RANDOM_STATE = 42
 _EPS = 1e-12
 
 
-SELECTED_CONFIG = {'models': [{'augmentation': {'copies': 1, 'method': 'mixed'},
-             'feature_set': 'rich',
-             'kind': 'logistic',
-             'params': {'C': 0.3}},
-            {'augmentation': {'copies': 1, 'method': 'mixed'},
-             'feature_set': 'rich',
-             'kind': 'hist_gradient_boosting',
-             'params': {'l2_regularization': 0.1,
-                        'learning_rate': 0.06,
-                        'max_iter': 200,
-                        'max_leaf_nodes': 15}},
-            {'feature_set': 'invariant',
-             'kind': 'extra_trees',
-             'params': {'max_features': 1.0, 'min_samples_leaf': 3, 'n_estimators': 240}}],
- 'postprocess': {'method': 'viterbi', 'penalty': 3.0},
- 'weights': [0.25, 0.25, 0.5]}
+SELECTED_CONFIG = {
+    "models": [
+        {
+            "feature_set": "invariant",
+            "kind": "extra_trees",
+            "params": {
+                "max_features": 1.0,
+                "min_samples_leaf": 3,
+                "n_estimators": 240,
+            },
+        },
+        {
+            "feature_set": "invariant",
+            "kind": "svc",
+            "params": {"C": 10.0},
+        },
+    ],
+    "weights": [0.6, 0.4],
+    "class_prior_power": 1.0,
+    "postprocess": {"method": "viterbi", "penalty": 2.0},
+}
 
 
 def _validate_windows(data, name="data"):
@@ -458,6 +468,21 @@ def _normalize_probabilities(probabilities):
                      where=total > 0)
 
 
+def adjust_class_priors(probabilities, train_labels, power=1.0):
+    """Reweight class scores using smoothed training frequencies only.
+
+    These are decision weights, not calibrated probability estimates. Laplace
+    smoothing keeps the adjustment finite when a training class is absent.
+    """
+    power = float(power)
+    if not np.isfinite(power) or power < 0:
+        raise ValueError("Class-prior power must be finite and nonnegative.")
+    probabilities = _normalize_probabilities(probabilities)
+    counts = np.bincount(np.asarray(train_labels, dtype=np.int64), minlength=5)[1:5]
+    priors = (counts + 1.0) / (counts.sum() + 4.0)
+    return _normalize_probabilities(probabilities / priors[None, :] ** power)
+
+
 def postprocess_proba(probabilities, spec=None):
     spec = {"method": "none"} if spec is None else spec
     probabilities = _normalize_probabilities(probabilities)
@@ -533,6 +558,9 @@ def predict_test(train_data, train_labels, test_data):
         estimator = make_estimator(spec)
         estimator.fit(train_features, fit_labels)
         probabilities += weight * aligned_predict_proba(estimator, test_features)
+    probabilities = adjust_class_priors(
+        probabilities, labels, SELECTED_CONFIG.get("class_prior_power", 0.0)
+    )
     probabilities = postprocess_proba(probabilities, SELECTED_CONFIG.get("postprocess"))
     return ACTIVITY_LABELS[probabilities.argmax(axis=1)]
 
